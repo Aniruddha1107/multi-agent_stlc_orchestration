@@ -1,0 +1,136 @@
+"""Pydantic schemas shared across agents and API boundaries."""
+
+from datetime import datetime
+from typing import Any, Dict, List, Optional
+from uuid import UUID, uuid4
+
+from pydantic import BaseModel, Field
+
+
+class ArtifactBase(BaseModel):
+    id: UUID = Field(default_factory=uuid4)
+    created_at: datetime = Field(default_factory=datetime.utcnow)
+    updated_at: Optional[datetime] = None
+    version: int = Field(default=1)
+    status: str = Field(default="draft")
+    source: Optional[str] = None
+
+
+# --- Jira Integration Agent ---
+
+class JiraStoryInput(BaseModel):
+    issue_key: Optional[str] = None
+    jql: Optional[str] = None
+    project_key: Optional[str] = None
+
+
+class JiraStoryOutput(BaseModel):
+    issue_key: str
+    summary: str
+    description: str
+    acceptance_criteria: Optional[str] = None
+    project_key: str
+    issue_type: str
+    status: str
+    raw: Dict[str, Any] = Field(default_factory=dict)
+
+
+# --- Requirement Analysis Agent ---
+
+class RequirementInput(BaseModel):
+    story: Optional[JiraStoryOutput] = None
+    text: Optional[str] = None
+    document_path: Optional[str] = None
+
+
+class RequirementOutput(BaseModel):
+    requirement_id: str
+    title: str
+    description: str
+    acceptance_criteria: List[str] = Field(default_factory=list)
+    priority: str = "medium"
+    tags: List[str] = Field(default_factory=list)
+
+
+# --- Test Scenario Generation Agent ---
+
+class ScenarioInput(BaseModel):
+    requirement: RequirementOutput
+
+
+class ScenarioOutput(BaseModel):
+    scenario_id: str
+    title: str
+    description: str
+    requirement_id: str
+    test_type: str = "functional"
+    steps: List[str] = Field(default_factory=list)
+    expected_results: List[str] = Field(default_factory=list)
+
+
+# --- Test Case Design Agent ---
+
+class TestCaseInput(BaseModel):
+    scenario: ScenarioOutput
+
+
+class TestCaseOutput(BaseModel):
+    test_case_id: str
+    scenario_id: str
+    title: str
+    priority: str = "medium"
+    preconditions: List[str] = Field(default_factory=list)
+    steps: List[str] = Field(default_factory=list)
+    expected_results: List[str] = Field(default_factory=list)
+    test_data: Dict[str, Any] = Field(default_factory=dict)
+
+
+# --- Automation Script Generation Agent ---
+
+class AutomationInput(BaseModel):
+    test_case: TestCaseOutput
+    target_url: str
+    framework: str = "selenium"
+
+
+class AutomationOutput(BaseModel):
+    script_id: str
+    test_case_id: str
+    framework: str
+    script_content: str
+    script_path: str
+
+
+# --- Test Execution Agent ---
+
+class ExecutionInput(BaseModel):
+    script_id: str
+    script_content: str
+    script_path: str
+    environment: str = "qa"
+    browser: str = "chrome"
+
+
+class ExecutionOutput(BaseModel):
+    execution_id: str
+    script_id: str
+    status: str  # passed, failed, blocked, skipped
+    duration_seconds: float
+    logs: List[str] = Field(default_factory=list)
+    screenshots: List[str] = Field(default_factory=list)
+    evidence_path: Optional[str] = None
+    failure_classification: Optional[str] = None
+
+
+# --- Reporting Agent ---
+
+class ReportInput(BaseModel):
+    execution_ids: List[str] = Field(default_factory=list)
+    format: str = "json"
+
+
+class ReportOutput(BaseModel):
+    report_id: str
+    format: str
+    content: str
+    file_path: str
