@@ -18,7 +18,7 @@ class Settings(BaseSettings):
 
     # Database
     database_url: str = Field(
-        default="postgresql+psycopg2://agentify_user:agentify_pass@localhost:5432/agentify_db",
+        default="sqlite:///./agentify.db",
         alias="DATABASE_URL",
     )
 
