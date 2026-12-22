@@ -2,10 +2,13 @@
 
 from fastapi import FastAPI
 
+from app.api.routes import router as agents_router
 from app.config import settings
 from app.logging import logger
 
 app = FastAPI(title=settings.app_name, debug=settings.debug)
+
+app.include_router(agents_router, prefix="/api")
 
 
 @app.get("/health", tags=["health"])
