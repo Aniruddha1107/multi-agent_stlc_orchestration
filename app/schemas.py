@@ -1,6 +1,7 @@
 """Pydantic schemas shared across agents and API boundaries."""
 
 from datetime import datetime, timezone
+from enum import Enum
 from typing import Any, Dict, List, Optional
 from uuid import UUID, uuid4
 
@@ -12,13 +13,35 @@ def _utcnow() -> datetime:
     return datetime.now(timezone.utc)
 
 
+class ArtifactStatus(str, Enum):
+    DRAFT = "draft"
+    VALIDATING = "validating"
+    NEEDS_HUMAN_REVIEW = "needs_human_review"
+    APPROVED = "approved"
+    REJECTED = "rejected"
+    BLOCKED = "blocked"
+    STALE = "stale"
+
+
 class ArtifactBase(BaseModel):
     id: UUID = Field(default_factory=uuid4)
     created_at: datetime = Field(default_factory=_utcnow)
     updated_at: Optional[datetime] = None
     version: int = Field(default=1)
-    status: str = Field(default="draft")
+    status: ArtifactStatus = Field(default=ArtifactStatus.DRAFT)
     source: Optional[str] = None
+
+
+class ArtifactUpdate(BaseModel):
+    data: Dict[str, Any]
+    change_description: Optional[str] = None
+    reviewer_info: Optional[str] = None
+
+
+class ArtifactReview(BaseModel):
+    action: str  # approve, reject, request_regeneration
+    comment: Optional[str] = None
+    reviewer_info: Optional[str] = None
 
 
 # --- Jira Integration Agent ---
