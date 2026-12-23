@@ -106,3 +106,48 @@ def compare_versions(artifact_id: str, target_version: int) -> Dict[str, Any]:
         f"{BASE_URL}/artifacts/{artifact_id}/diff/{target_version}", timeout=TIMEOUT
     )
     return _handle_response(resp)
+
+
+# ---------------------------------------------------------------------------
+# Orchestration endpoints
+# ---------------------------------------------------------------------------
+
+def start_workflow(
+    text: Optional[str] = None,
+    issue_key: Optional[str] = None,
+    jql: Optional[str] = None,
+    target_url: str = "",
+    environment: str = "qa",
+    browser: str = "chrome",
+    report_format: str = "json",
+) -> Dict[str, Any]:
+    payload = {
+        "text": text,
+        "issue_key": issue_key,
+        "jql": jql,
+        "target_url": target_url,
+        "environment": environment,
+        "browser": browser,
+        "report_format": report_format,
+    }
+    resp = requests.post(f"{BASE_URL}/orchestration/start", json=payload, timeout=TIMEOUT)
+    return _handle_response(resp)
+
+
+def get_workflow(workflow_id: str) -> Dict[str, Any]:
+    resp = requests.get(f"{BASE_URL}/orchestration/{workflow_id}", timeout=TIMEOUT)
+    return _handle_response(resp)
+
+
+def advance_workflow(workflow_id: str, approved: bool = True) -> Dict[str, Any]:
+    resp = requests.post(
+        f"{BASE_URL}/orchestration/{workflow_id}/advance",
+        json={"approved": approved},
+        timeout=TIMEOUT,
+    )
+    return _handle_response(resp)
+
+
+def cancel_workflow(workflow_id: str) -> Dict[str, Any]:
+    resp = requests.post(f"{BASE_URL}/orchestration/{workflow_id}/cancel", timeout=TIMEOUT)
+    return _handle_response(resp)

@@ -9,6 +9,11 @@ from __future__ import annotations
 
 from typing import Any, Dict, List, Optional
 
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
 import streamlit as st
 
 from frontend import api_client
@@ -43,7 +48,7 @@ st.set_page_config(
 if "selected_artifact_id" not in st.session_state:
     st.session_state.selected_artifact_id = None
 if "view_mode" not in st.session_state:
-    st.session_state.view_mode = "list"  # list | detail | versions
+    st.session_state.view_mode = "list"  # list | detail | versions | workflow
 if "editor_content" not in st.session_state:
     st.session_state.editor_content = None
 if "confirm_action" not in st.session_state:
@@ -64,6 +69,11 @@ st.sidebar.divider()
 if st.sidebar.button("📦 Artifact List", use_container_width=True, key="nav_list"):
     st.session_state.selected_artifact_id = None
     st.session_state.view_mode = "list"
+    st.session_state.refresh_key += 1
+
+if st.sidebar.button("🔄 Workflow Orchestration", use_container_width=True, key="nav_workflow"):
+    st.session_state.selected_artifact_id = None
+    st.session_state.view_mode = "workflow"
     st.session_state.refresh_key += 1
 
 st.sidebar.divider()
@@ -503,12 +513,161 @@ def _render_artifact_detail(artifact_id: str) -> None:
 
 
 # ---------------------------------------------------------------------------
+# Workflow Orchestration View
+# ---------------------------------------------------------------------------
+
+def _render_workflow() -> None:
+    st.header("🔄 End-to-End Workflow Orchestration")
+    st.caption("Start, monitor, and approve multi-agent workflows (Jira → Requirement → Scenario → Test Case → Automation → Execution → Report)")
+
+    # Initialize workflow session state
+    if "workflow_state" not in st.session_state:
+        st.session_state.workflow_state = None
+    if "workflow_history" not in st.session_state:
+        st.session_state.workflow_history = []
+
+    # Start new workflow form
+    with st.expander("🚀 Start New Workflow", expanded=st.session_state.workflow_state is None):
+        col1, col2 = st.columns([2, 1])
+        with col1:
+            input_mode = st.radio("Input Source", ["Text", "Jira Issue Key", "JQL"], horizontal=True, key="wf_input_mode")
+            if input_mode == "Text":
+                wf_text = st.text_area("Requirement Text", placeholder="Describe the feature or story...", key="wf_text")
+                wf_issue_key = wf_jql = None
+            elif input_mode == "Jira Issue Key":
+                wf_issue_key = st.text_input("Issue Key (e.g., PROJ-123)", key="wf_issue_key")
+                wf_text = wf_jql = None
+            else:
+                wf_jql = st.text_input("JQL Query", placeholder="project = PROJ AND issuetype = Story", key="wf_jql")
+                wf_text = wf_issue_key = None
+
+        with col2:
+            wf_target_url = st.text_input("Target URL", value="https://example.com", key="wf_target_url")
+            wf_environment = st.selectbox("Environment", ["qa", "staging", "prod"], index=0, key="wf_env")
+            wf_browser = st.selectbox("Browser", ["chrome", "firefox", "edge"], index=0, key="wf_browser")
+            wf_report_format = st.selectbox("Report Format", ["json", "markdown", "html", "pdf"], index=0, key="wf_report_fmt")
+
+        if st.button("Start Workflow", type="primary", key="start_wf"):
+            try:
+                from frontend import api_client
+                result = api_client.start_workflow(
+                    text=wf_text,
+                    issue_key=wf_issue_key,
+                    jql=wf_jql,
+                    target_url=wf_target_url,
+                    environment=wf_environment,
+                    browser=wf_browser,
+                    report_format=wf_report_format,
+                )
+                st.session_state.workflow_state = result
+                st.session_state.workflow_history.append(result)
+                show_success("Workflow started")
+                st.rerun()
+            except Exception as exc:
+                show_error(f"Failed to start workflow: {exc}")
+
+    # Display current workflow
+    if st.session_state.workflow_state:
+        state = st.session_state.workflow_state
+        st.divider()
+
+        # Status header
+        col1, col2, col3 = st.columns(3)
+        with col1:
+            st.metric("Workflow ID", state.get("workflow_id", "—")[:8])
+        with col2:
+            status = state.get("current_stage", "unknown")
+            status_badge(status)
+        with col3:
+            if state.get("paused"):
+                st.warning("⏸ Paused – awaiting approval")
+            elif state.get("current_stage") == "completed":
+                show_success("✅ Completed")
+            elif state.get("current_stage") == "failed":
+                show_error("❌ Failed")
+            else:
+                st.info("🔄 Running")
+
+        # Progress bar
+        stages = ["jira", "requirement", "scenario", "test_case", "automation", "execution", "reporting", "completed"]
+        current = state.get("current_stage", "jira")
+        try:
+            progress = (stages.index(current) + 1) / len(stages)
+        except ValueError:
+            progress = 0
+        st.progress(progress, text=" → ".join(stages))
+
+        # Stage artifacts
+        with st.expander("📦 Stage Artifacts", expanded=True):
+            artifacts = state.get("artifacts", {})
+            for stage, artifact in artifacts.items():
+                if artifact and isinstance(artifact, dict):
+                    a_status = artifact.get("status", "—")
+                    a_agent = artifact.get("agent", "—")
+                    st.write(f"**{stage}**: {a_status} (agent: {a_agent})")
+                    if artifact.get("output"):
+                        with st.popover("View output"):
+                            st.json(artifact["output"])
+
+        # Approval actions if paused
+        if state.get("paused"):
+            st.divider()
+            st.warning(state.get("pause_reason", "Awaiting human approval"))
+            col1, col2 = st.columns(2)
+            with col1:
+                if st.button("✅ Approve & Continue", type="primary", key="wf_approve"):
+                    try:
+                        from frontend import api_client
+                        result = api_client.advance_workflow(state["workflow_id"], approved=True)
+                        st.session_state.workflow_state = result
+                        st.session_state.workflow_history.append(result)
+                        show_success("Workflow advanced")
+                        st.rerun()
+                    except Exception as exc:
+                        show_error(f"Failed to advance: {exc}")
+            with col2:
+                if st.button("❌ Reject & Stop", key="wf_reject"):
+                    try:
+                        from frontend import api_client
+                        result = api_client.advance_workflow(state["workflow_id"], approved=False)
+                        st.session_state.workflow_state = result
+                        st.session_state.workflow_history.append(result)
+                        show_error("Workflow stopped")
+                        st.rerun()
+                    except Exception as exc:
+                        show_error(f"Failed to stop: {exc}")
+
+        # Cancel button
+        if state.get("current_stage") not in ("completed", "failed"):
+            if st.button("🛑 Cancel Workflow", key="wf_cancel"):
+                try:
+                    from frontend import api_client
+                    result = api_client.cancel_workflow(state["workflow_id"])
+                    st.session_state.workflow_state = result
+                    st.session_state.workflow_history.append(result)
+                    show_error("Workflow cancelled")
+                    st.rerun()
+                except Exception as exc:
+                    show_error(f"Failed to cancel: {exc}")
+
+        # History
+        if st.session_state.workflow_history:
+            with st.expander("📜 Workflow History"):
+                for i, hist in enumerate(reversed(st.session_state.workflow_history)):
+                    st.write(f"**Run {len(st.session_state.workflow_history) - i}** — {hist.get('current_stage', 'unknown')} — {hist.get('workflow_id', '')[:8]}")
+                    if hist.get("errors"):
+                        st.error("; ".join(hist["errors"]))
+
+
+# ---------------------------------------------------------------------------
 # Router
 # ---------------------------------------------------------------------------
 
 def main() -> None:
     if st.session_state.view_mode == "detail" and st.session_state.selected_artifact_id:
         _render_artifact_detail(st.session_state.selected_artifact_id)
+    elif st.session_state.view_mode == "workflow":
+        _render_workflow()
     else:
         _render_artifact_list()
 

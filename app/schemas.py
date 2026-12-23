@@ -162,3 +162,29 @@ class ReportOutput(BaseModel):
     format: str
     content: str
     file_path: str
+
+
+# --- Locator Repair Agent ---
+
+class LocatorRepairInput(BaseModel):
+    broken_locator: str
+    locator_type: str = "css"
+    target_url: str
+    context: Optional[str] = None
+    failed_script_id: Optional[str] = None
+    test_case_id: Optional[str] = None
+
+
+class LocatorRepairOutput(BaseModel):
+    repair_id: str
+    original_locator: str
+    original_locator_type: str
+    proposed_locators: List[str] = Field(default_factory=list)
+    proposed_locator_types: List[str] = Field(default_factory=list)
+    justification: str
+    confidence_score: float = 0.0
+    verified: bool = False
+    verification_method: str = ""
+    source_script_id: Optional[str] = None
+    test_case_id: Optional[str] = None
+    status: str = "pending_review"

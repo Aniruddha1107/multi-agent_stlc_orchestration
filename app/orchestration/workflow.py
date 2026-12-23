@@ -20,6 +20,7 @@ from app.api.agents.test_case_agent import TestCaseAgent
 from app.api.agents.automation_agent import AutomationAgent
 from app.api.agents.execution_agent import ExecutionAgent
 from app.api.agents.reporting_agent import ReportingAgent
+from app.services.cost_tracker import tracker
 
 from app.schemas import (
     JiraStoryInput,
@@ -152,7 +153,8 @@ class WorkflowOrchestrator:
                     result = {"status": "success", "agent": "jira", "output": story}
                 else:
                     ji = JiraStoryInput(issue_key=inp.get("issue_key"), jql=inp.get("jql"))
-                    result = self.jira.run(ji)
+                    with tracker.track("jira_integration_agent"):
+                        result = self.jira.run(ji)
                 state.artifacts["jira"] = result
                 if result.get("status") != "success":
                     state.errors.append(result.get("error", "Jira failed"))
@@ -177,7 +179,8 @@ class WorkflowOrchestrator:
                 except Exception:
                     story_obj = None
                 ri = RequirementInput(story=story_obj, text=story.get("description") if story_obj is None else None)
-                result = self.requirement.run(ri)
+                with tracker.track("requirement_analysis_agent"):
+                    result = self.requirement.run(ri)
                 state.artifacts["requirement"] = result
                 if result.get("status") not in ("success", "needs_human_review"):
                     state.errors.append(result.get("error", "Requirement failed"))
@@ -201,7 +204,8 @@ class WorkflowOrchestrator:
                 from app.schemas import RequirementOutput
                 ro = RequirementOutput(**req)
                 si = ScenarioInput(requirement=ro)
-                result = self.scenario.run(si)
+                with tracker.track("scenario_generation_agent"):
+                    result = self.scenario.run(si)
                 state.artifacts["scenario"] = result
                 if result.get("status") not in ("success", "needs_human_review"):
                     state.errors.append(result.get("error", "Scenario failed"))
@@ -224,7 +228,8 @@ class WorkflowOrchestrator:
                 from app.schemas import ScenarioOutput
                 so = ScenarioOutput(**scen)
                 tci = TestCaseInput(scenario=so)
-                result = self.test_case.run(tci)
+                with tracker.track("test_case_design_agent"):
+                    result = self.test_case.run(tci)
                 state.artifacts["test_case"] = result
                 if result.get("status") not in ("success", "needs_human_review"):
                     state.errors.append(result.get("error", "Test case failed"))
@@ -253,7 +258,8 @@ class WorkflowOrchestrator:
                 from app.schemas import TestCaseOutput
                 tco = TestCaseOutput(**tc)
                 ai = AutomationInput(test_case=tco, target_url=state.target_url)
-                result = self.automation.run(ai)
+                with tracker.track("automation_agent"):
+                    result = self.automation.run(ai)
                 state.artifacts["automation"] = result
                 if result.get("status") not in ("success", "needs_human_review"):
                     state.errors.append(result.get("error", "Automation failed"))
@@ -280,7 +286,8 @@ class WorkflowOrchestrator:
                     environment=state.environment,
                     browser=state.browser,
                 )
-                result = self.execution.run(ei)
+                with tracker.track("execution_agent"):
+                    result = self.execution.run(ei)
                 state.artifacts["execution"] = result
                 if result.get("status") not in ("success", "passed", "failed"):
                     state.errors.append(result.get("error", "Execution failed"))
@@ -297,7 +304,8 @@ class WorkflowOrchestrator:
                 exec_out = state.artifacts.get("execution", {}).get("output", {})
                 exec_id = exec_out.get("execution_id")
                 ri = ReportInput(execution_ids=[exec_id] if exec_id else [], format=state.report_format)
-                result = self.reporting.run(ri)
+                with tracker.track("reporting_agent"):
+                    result = self.reporting.run(ri)
                 state.artifacts["report"] = result
                 if result.get("status") != "success":
                     state.errors.append(result.get("error", "Reporting failed"))
