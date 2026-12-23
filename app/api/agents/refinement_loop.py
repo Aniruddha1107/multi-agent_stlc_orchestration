@@ -78,7 +78,7 @@ class RefinementLoop:
             # Record attempt
             attempt = RefinementAttempt(
                 attempt_number=attempt_num,
-                artifact=artifact.dict() if hasattr(artifact, 'dict') else artifact,
+                artifact=artifact,
                 validation=validation,
             )
             self.attempts.append(attempt)
@@ -156,8 +156,7 @@ class BaseRefinementAgent(ABC):
 
         def refine_fn(artifact: BaseModel, validation: ValidationResult) -> BaseModel:
             # Convert dict back to model if needed
-            if isinstance(artifact, dict):
-                artifact = type(self.best_model)(**artifact)
+            # artifact is already a BaseModel instance; no reconstruction needed
             return self.refine_artifact(artifact, validation)
 
         loop = RefinementLoop(self.name, generate_fn, validate_fn, refine_fn)
