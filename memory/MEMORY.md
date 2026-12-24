@@ -1,0 +1,1 @@
+- [Evaluation & Benchmarking Metrics](evaluation-benchmarking.md) — deterministic non-LLM metrics vs reviewed reference datasets; API + tests

@@ -1,0 +1,8 @@
+[
+  {
+    "id": "REQ-REF-001",
+    "title": "Search Flight",
+    "description": "User shall search for flights by origin, destination, and date.",
+    "acceptance_criteria": ["Origin is required", "Destination is required"]
+  }
+]

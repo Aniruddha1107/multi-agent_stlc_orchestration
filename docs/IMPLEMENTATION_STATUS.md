@@ -23,15 +23,13 @@
 - **Execution Persistence & Independent Reruns**: `Execution` rows persisted in `ExecutionAgent.run`, Rerun API + Execution Listing added to `app/api/routes.py`, UI added to `frontend/app.py`.
 
 ## 3. Partially Completed Features
-- **GitHub Actions CI/CD**: Initial workflow structure; not fully validated.
-- **Evaluation & Benchmarking Metrics**: Not implemented.
+- **GitHub Actions CI/CD**: Validated workflow structure (Python 3.11, pip install -r requirements.txt, pytest --ignore=artifacts).
+- **Evaluation & Benchmarking Metrics**: Implemented in `app/services/evaluation_metrics.py` with reference datasets and tests.
 
 ## 4. Pending Tasks
-- Finalize GitHub Actions CI/CD validation.
-- Implement Evaluation & Benchmarking Metrics.
 - Final End-to-End verification of all flows.
 - Update documentation (README, ARCHITECTURE, etc.).
-- Prepare for Phase 9/10 as per roadmap.
+- Prepare for final release.
 
 ## 5. Files Created or Modified (working tree)
 - Modified: `.env.example`, `agentify.db`, `app/api/agents/automation_agent.py`, `app/api/agents/execution_agent.py`, `app/api/agents/reporting_agent.py`, `app/config.py`, `app/main.py`, `docs/IMPLEMENTATION_STATUS.md`, `frontend/api_client.py`, `frontend/app.py`, `requirements.txt`

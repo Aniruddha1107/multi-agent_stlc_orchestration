@@ -712,25 +712,6 @@ def _render_workflow() -> None:
 
 
 # ---------------------------------------------------------------------------
-# Router
-# ---------------------------------------------------------------------------
-
-def main() -> None:
-    if st.session_state.view_mode == "detail" and st.session_state.selected_artifact_id:
-        _render_artifact_detail(st.session_state.selected_artifact_id)
-    elif st.session_state.view_mode == "workflow":
-        _render_workflow()
-    elif st.session_state.view_mode == "executions":
-        _render_executions()
-    else:
-        _render_artifact_list()
-
-
-if __name__ == "__main__":
-    main()
-
-
-# ---------------------------------------------------------------------------
 # Executions / Rerun View
 # ---------------------------------------------------------------------------
 
@@ -837,3 +818,22 @@ def _render_executions() -> None:
             if st.button("❌ Cancel", key="cancel_rerun_exec"):
                 st.session_state.pending_rerun_id = None
                 st.rerun()
+
+
+# ---------------------------------------------------------------------------
+# Router
+# ---------------------------------------------------------------------------
+
+def main() -> None:
+    if st.session_state.view_mode == "detail" and st.session_state.selected_artifact_id:
+        _render_artifact_detail(st.session_state.selected_artifact_id)
+    elif st.session_state.view_mode == "workflow":
+        _render_workflow()
+    elif st.session_state.view_mode == "executions":
+        _render_executions()
+    else:
+        _render_artifact_list()
+
+
+if __name__ == "__main__":
+    main()
