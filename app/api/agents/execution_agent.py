@@ -1,24 +1,22 @@
-"""Automated Test Execution Agent - Independent agent for executing automation scripts."""
+"""Automated Test Execution Agent using Playwright Python."""
 
 import logging
 import os
-import subprocess
-import sys
 import time
 from pathlib import Path
 from typing import Any, Dict, Optional
 
 from app.api.agents.base_agent import BaseAgent
-from app.config import settings
 from app.schemas import ExecutionInput, ExecutionOutput
+from app.services.playwright_runner import run_playwright_script
 
 logger = logging.getLogger("agentify.execution_agent")
 
 
 class ExecutionAgent(BaseAgent):
-    """Automated Test Execution Agent with direct input capability.
+    """Automated Test Execution Agent using Playwright Python.
 
-    Accepts user-provided scripts directly and executes them in an isolated process.
+    Accepts user-provided or saved scripts and executes them with Playwright.
     """
 
     def __init__(self):
@@ -46,36 +44,17 @@ class ExecutionAgent(BaseAgent):
             script_path = Path(input_data.script_path) if input_data.script_path else None
 
             if script_path and script_path.exists():
-                logs.append(f"Executing saved script: {script_path}")
-                result = subprocess.run(
-                    [sys.executable, str(script_path)],
-                    capture_output=True,
-                    text=True,
-                    timeout=settings.selenium_timeout_seconds,
-                )
+                target_path = script_path
             else:
-                # Write user-provided script content to a temp file and execute
-                tmp_script = self.evidence_dir / f"{input_data.script_id}_temp_script.py"
-                tmp_script.write_text(input_data.script_content, encoding="utf-8")
-                logs.append(f"Executing user-provided script: {tmp_script}")
-                result = subprocess.run(
-                    [sys.executable, str(tmp_script)],
-                    capture_output=True,
-                    text=True,
-                    timeout=settings.selenium_timeout_seconds,
-                )
+                target_path = self.evidence_dir / f"{input_data.script_id}_temp_script.py"
+                target_path.write_text(input_data.script_content, encoding="utf-8")
 
-            logs.append(result.stdout)
-            if result.stderr:
-                logs.append(f"STDERR: {result.stderr}")
-                failure_classification = "execution_error"
+            res = run_playwright_script(str(target_path))
+            logs.extend(res.logs)
+            screenshots.extend(res.screenshots)
+            status = res.status
+            failure_classification = res.error
 
-            status = "passed" if result.returncode == 0 else "failed"
-
-        except subprocess.TimeoutExpired:
-            status = "blocked"
-            failure_classification = "timeout"
-            logs.append("Execution timed out.")
         except Exception as exc:
             logger.exception("Execution agent failed")
             status = "blocked"
@@ -95,8 +74,27 @@ class ExecutionAgent(BaseAgent):
             failure_classification=failure_classification,
         )
 
-        # Save execution evidence immutably
         evidence_file = self.evidence_dir / f"execution_{output.execution_id}.txt"
         evidence_file.write_text("\n".join(logs), encoding="utf-8")
+
+        # Persist execution record
+        from app.database import SessionLocal
+        from app.models.models import Execution as ExecutionModel
+
+        db = SessionLocal()
+        try:
+            exec_record = ExecutionModel(
+                artifact_id=input_data.script_id,
+                status=status,
+                duration_seconds=int(duration),
+                logs="\n".join(logs),
+                evidence_path=str(self.evidence_dir / f"execution_{output.execution_id}.txt"),
+            )
+            db.add(exec_record)
+            db.commit()
+            db.refresh(exec_record)
+            output.execution_id = exec_record.id
+        finally:
+            db.close()
 
         return {"status": "success", "agent": self.name, "output": output.dict()}

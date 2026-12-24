@@ -118,7 +118,7 @@ class TestCaseOutput(BaseModel):
 class AutomationInput(BaseModel):
     test_case: TestCaseOutput
     target_url: str
-    framework: str = "selenium"
+    framework: str = "playwright"
 
 
 class AutomationOutput(BaseModel):

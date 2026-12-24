@@ -76,6 +76,11 @@ if st.sidebar.button("🔄 Workflow Orchestration", use_container_width=True, ke
     st.session_state.view_mode = "workflow"
     st.session_state.refresh_key += 1
 
+if st.sidebar.button("▶️ Executions / Reruns", use_container_width=True, key="nav_executions"):
+    st.session_state.selected_artifact_id = None
+    st.session_state.view_mode = "executions"
+    st.session_state.refresh_key += 1
+
 st.sidebar.divider()
 
 # Quick filter
@@ -226,9 +231,9 @@ def _render_artifact_detail(artifact_id: str) -> None:
 
     st.divider()
 
-    # Tabs: Content | Edit | Review | Versions | Downstream
-    tab_content, tab_edit, tab_review, tab_versions, tab_downstream = st.tabs(
-        ["Content", "Edit", "Review & Comments", "Version History", "Downstream Impact"]
+    # Tabs: Content | Edit | Review | Versions | Downstream | Copilot
+    tab_content, tab_edit, tab_review, tab_versions, tab_downstream, tab_copilot = st.tabs(
+        ["Content", "Edit", "Review & Comments", "Version History", "Downstream Impact", "Copilot"]
     )
 
     # ---- Content tab ----
@@ -511,6 +516,53 @@ def _render_artifact_detail(artifact_id: str) -> None:
         else:
             st.info("No downstream artifacts depend on this one.")
 
+    # ---- Copilot tab ----
+    with tab_copilot:
+        st.subheader("Agentify Copilot")
+
+        # Explanation section
+        if st.button("Explain Artifact", key="copilot_explain"):
+            try:
+                res = api_client.explain_artifact(artifact_id)
+                st.markdown(res["explanation"])
+            except Exception as e:
+                show_error("Failed to explain artifact", str(e))
+
+        st.divider()
+
+        # Edit suggestion section
+        st.write("Propose controlled edits:")
+        instruction = st.text_input("What would you like to change?", key="copilot_edit_instr")
+        if st.button("Propose Edit", key="copilot_propose"):
+            if instruction:
+                try:
+                    res = api_client.propose_edit(artifact_id, instruction)
+                    st.subheader("Proposed Change")
+                    st.write(f"Instruction: {res['instruction']}")
+                    st.markdown("**Diff:**")
+                    render_diff(res["diff"])
+                    # Store for potential save
+                    st.session_state.copilot_proposal = res
+                except Exception as e:
+                    show_error("Failed to propose edit", str(e))
+
+        if "copilot_proposal" in st.session_state and st.session_state.copilot_proposal:
+            prop = st.session_state.copilot_proposal
+            if st.button("Save Proposal", type="primary", key="copilot_save"):
+                try:
+                    api_client.edit_artifact(
+                        artifact_id,
+                        prop["proposed_data"],
+                        change_description=f"Copilot proposal: {prop['instruction']}"
+                    )
+                    show_success("Proposed edit saved as new version.")
+                    st.session_state.copilot_proposal = None
+                    st.session_state.refresh_key += 1
+                    st.rerun()
+                except Exception as e:
+                    show_error("Failed to save proposal", str(e))
+
+
 
 # ---------------------------------------------------------------------------
 # Workflow Orchestration View
@@ -668,9 +720,120 @@ def main() -> None:
         _render_artifact_detail(st.session_state.selected_artifact_id)
     elif st.session_state.view_mode == "workflow":
         _render_workflow()
+    elif st.session_state.view_mode == "executions":
+        _render_executions()
     else:
         _render_artifact_list()
 
 
 if __name__ == "__main__":
     main()
+
+
+# ---------------------------------------------------------------------------
+# Executions / Rerun View
+# ---------------------------------------------------------------------------
+
+def _render_executions() -> None:
+    """Render the independent test-case rerun view.
+
+    Lists all previous execution records and allows the user to rerun any saved
+    test case/script independently of the original agent workflow.
+    """
+    st.title("Executions & Independent Reruns")
+    st.caption(
+        "View previous execution records and rerun any saved test case/script "
+        "independently at any time. Each rerun creates a new immutable run record."
+    )
+
+    if st.button("← Back to list", key="back_from_executions"):
+        st.session_state.selected_artifact_id = None
+        st.session_state.view_mode = "list"
+        st.rerun()
+
+    st.divider()
+
+    # Load executions
+    try:
+        result = api_client.list_executions()
+        executions = result.get("executions", [])
+    except api_client.AgentifyAPIError as exc:
+        show_error("Failed to load executions from backend.", str(exc))
+        executions = []
+    except Exception as exc:
+        show_error("Cannot connect to backend.", str(exc))
+        executions = []
+
+    if not executions:
+        st.info("No execution records found yet. Run a test case or workflow to generate records.")
+        return
+
+    st.subheader(f"Execution History ({len(executions)})")
+
+    # Filter controls
+    col_f1, col_f2 = st.columns([2, 2])
+    with col_f1:
+        status_filter = st.multiselect(
+            "Filter by status",
+            options=["passed", "failed", "blocked", "skipped"],
+            default=[],
+            key="exec_status_filter",
+        )
+    with col_f2:
+        search_id = st.text_input("Search execution ID / artifact ID", key="exec_search_id")
+
+    filtered = executions
+    if status_filter:
+        filtered = [e for e in filtered if e.get("status") in status_filter]
+    if search_id:
+        filtered = [e for e in filtered if search_id.lower() in e.get("id", "").lower() or search_id.lower() in e.get("artifact_id", "").lower()]
+
+    # Execution list table
+    for exec_rec in filtered:
+        with st.container():
+            cols = st.columns([1.6, 1.4, 1.0, 1.6, 1.6, 2.2])
+            short_id = exec_rec["id"][:8]
+            cols[0].code(short_id, language="text")
+            cols[1].code(exec_rec.get("artifact_id", "—")[:8], language="text")
+            status_badge(exec_rec.get("status", "—"))
+            cols[3].caption(f"{exec_rec.get('duration_seconds', '—')}s")
+            cols[4].caption(str(exec_rec.get("created_at", ""))[:16])
+            if cols[5].button("Rerun", key=f"rerun_{exec_rec['id']}", use_container_width=True):
+                st.session_state.pending_rerun_id = exec_rec["id"]
+                st.rerun()
+            st.divider()
+
+    # Pending rerun confirmation
+    if st.session_state.get("pending_rerun_id"):
+        st.divider()
+        st.subheader("Confirm Rerun")
+        st.warning(f"You are about to rerun execution **{st.session_state.pending_rerun_id[:8]}**. This creates a new immutable run record.")
+
+        c1, c2, c3 = st.columns([1, 1, 2])
+        with c1:
+            env = st.selectbox("Environment", ["qa", "staging", "prod"], index=0, key="rerun_env")
+        with c2:
+            browser = st.selectbox("Browser", ["chrome", "firefox", "edge"], index=0, key="rerun_browser")
+        with c3:
+            pass
+
+        c_yes, c_no = st.columns(2)
+        with c_yes:
+            if st.button("✅ Confirm Rerun", type="primary", key="confirm_rerun_exec"):
+                try:
+                    res = api_client.rerun_execution(
+                        st.session_state.pending_rerun_id,
+                        environment=env,
+                        browser=browser,
+                    )
+                    show_success(f"Rerun completed: {res.get('result', {}).get('status', 'success')}")
+                    st.session_state.pending_rerun_id = None
+                    st.session_state.refresh_key += 1
+                    st.rerun()
+                except api_client.AgentifyAPIError as exc:
+                    show_error("Rerun failed.", str(exc))
+                    st.session_state.pending_rerun_id = None
+        with c_no:
+            if st.button("❌ Cancel", key="cancel_rerun_exec"):
+                st.session_state.pending_rerun_id = None
+                st.rerun()

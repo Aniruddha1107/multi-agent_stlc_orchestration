@@ -18,6 +18,8 @@ logger = logging.getLogger("agentify.automation_agent")
 SCRIPT_DIR = Path("artifacts/scripts")
 SCRIPT_DIR.mkdir(parents=True, exist_ok=True)
 
+PLAYWRIGHT_FRAMEWORK = "playwright"
+
 
 class AutomationAgent(BaseAgent, BaseRefinementAgent):
     """Automation Script Generation Agent with direct input capability and 3-generation refinement loop."""
@@ -37,7 +39,7 @@ class AutomationAgent(BaseAgent, BaseRefinementAgent):
     def generate_initial(self, input_data: AutomationInput) -> AutomationOutput:
         """Generate initial automation script from test case (attempt 1)."""
         tc = input_data.test_case
-        script_content = self._generate_selenium_script(tc, input_data.target_url)
+        script_content = self._generate_playwright_script(tc, input_data.target_url)
 
         script_path = SCRIPT_DIR / f"{tc.test_case_id}_test.py"
         script_path.write_text(script_content, encoding="utf-8")
@@ -65,14 +67,14 @@ class AutomationAgent(BaseAgent, BaseRefinementAgent):
                     "Script must contain a test function definition"
                 ] if "def test_" not in a.script_content else [],
                 lambda a: [
-                    "Script must import selenium webdriver"
-                ] if "from selenium import webdriver" not in a.script_content and "import selenium" not in a.script_content else [],
+                    "Script must import playwright"
+                ] if "from playwright" not in a.script_content and "import playwright" not in a.script_content else [],
                 lambda a: [
-                    "Script must use WebDriverWait for robust waits (no fixed sleeps)"
-                ] if "time.sleep" in a.script_content and "WebDriverWait" not in a.script_content else [],
+                    "Script must use Playwright's auto-waiting assertions (no fixed sleeps)"
+                ] if "time.sleep" in a.script_content else [],
                 lambda a: [
-                    "Script must have proper driver cleanup in finally block"
-                ] if "finally:" not in a.script_content or "driver.quit()" not in a.script_content else [],
+                    "Script must have proper browser/context cleanup"
+                ] if "finally:" not in a.script_content or "browser.close()" not in a.script_content else [],
             ],
         )
 
@@ -82,7 +84,7 @@ class AutomationAgent(BaseAgent, BaseRefinementAgent):
 
         for error in validation.errors:
             if "Script content should not be empty" in error:
-                script_content = self._generate_selenium_script(
+                script_content = self._generate_playwright_script(
                     type('TestCase', (), {
                         'test_case_id': artifact.test_case_id,
                         'title': 'Generated Test Case',
@@ -93,48 +95,27 @@ class AutomationAgent(BaseAgent, BaseRefinementAgent):
                 )
             elif "must contain a test function definition" in error:
                 if "def test_" not in script_content:
-                    script_content = script_content.replace(
-                        'if __name__ == "__main__":',
-                        f'''def test_{artifact.test_case_id.lower()}(driver):
-    """Execute test case {artifact.test_case_id}."""
-    driver.get("http://localhost:8080")
-    wait = WebDriverWait(driver, 10)
-
-    # Test steps
-    # TODO: Add specific test steps
-
-    # Expected results
-    # TODO: Add specific expected results
-
-    time.sleep(2)
-
-
-if __name__ == "__main__":'''
+                    script_content = f"def test_{artifact.test_case_id.lower()}(playwright):\n    pass\n\n" + script_content
+            elif "must import playwright" in error:
+                if "from playwright" not in script_content and "import playwright" not in script_content:
+                    script_content = "from playwright.sync_api import sync_playwright, expect\n" + script_content
+            elif "no fixed sleeps" in error:
+                import re
+                script_content = re.sub(r'time\.sleep\([^)]*\)', '# replaced time.sleep with auto-waiting', script_content)
+            elif "must have proper browser/context cleanup" in error:
+                if "finally:" not in script_content:
+                    # Very simple fallback refinement to wrap in try...finally
+                    lines = script_content.splitlines()
+                    # Add try/finally simple handling
+                    script_content = self._generate_playwright_script(
+                        type('TestCase', (), {
+                            'test_case_id': artifact.test_case_id,
+                            'title': 'Refined Test Case',
+                            'steps': ["# Retried with proper cleanup"],
+                            'expected_results': ["# Retried with proper cleanup"],
+                        })(),
+                        "http://localhost:8080"
                     )
-            elif "must import selenium webdriver" in error:
-                if "from selenium import webdriver" not in script_content:
-                    script_content = "from selenium import webdriver\n" + script_content
-            elif "must use WebDriverWait" in error:
-                script_content = script_content.replace(
-                    "time.sleep(2)",
-                    "wait.until(EC.presence_of_element_located((By.TAG_NAME, 'body')))"
-                )
-                if "from selenium.webdriver.support.ui import WebDriverWait" not in script_content:
-                    script_content = script_content.replace(
-                        "from selenium import webdriver",
-                        "from selenium import webdriver\nfrom selenium.webdriver.support.ui import WebDriverWait\nfrom selenium.webdriver.support import expected_conditions as EC\nfrom selenium.webdriver.common.by import By"
-                    )
-            elif "must have proper driver cleanup" in error:
-                script_content = script_content.replace(
-                    "if __name__ == \"__main__\":\n    driver = webdriver.Chrome()\n    try:\n        test_{artifact.test_case_id.lower()}(driver)\n        print(\"Test executed successfully.\")\n    finally:\n        driver.quit()",
-                    f'''if __name__ == "__main__":
-    driver = webdriver.Chrome()
-    try:
-        test_{artifact.test_case_id.lower()}(driver)
-        print("Test executed successfully.")
-    finally:
-        driver.quit()'''
-                )
 
         script_path = SCRIPT_DIR / f"{artifact.test_case_id}_test.py"
         script_path.write_text(script_content, encoding="utf-8")
@@ -159,7 +140,7 @@ if __name__ == "__main__":'''
             logger.exception("Automation agent execution failed")
             return {"status": "blocked", "error": str(exc)}
 
-    def _generate_selenium_script(self, tc, target_url: str) -> str:
+    def _generate_playwright_script(self, tc, target_url: str) -> str:
         steps = "\n        ".join(tc.steps) if tc.steps else "# No steps defined"
         expected = "\n        ".join(tc.expected_results) if tc.expected_results else "# No expected results defined"
 
@@ -167,36 +148,35 @@ if __name__ == "__main__":'''
 Automation script generated by Agentify Automation Agent.
 Test Case ID: {tc.test_case_id}
 Title: {tc.title}
-Framework: selenium
+Framework: playwright (Python)
 Target URL: {target_url}
 """
-
-from selenium import webdriver
-from selenium.webdriver.common.by import By
-from selenium.webdriver.support.ui import WebDriverWait
-from selenium.webdriver.support import expected_conditions as EC
-import time
+import pytest
+from playwright.sync_api import sync_playwright, expect
 
 
-def test_{tc.test_case_id.lower()}(driver):
+def test_{tc.test_case_id.lower()}(playwright):
     """Execute test case {tc.test_case_id}: {tc.title}."""
-    driver.get("{target_url}")
-    wait = WebDriverWait(driver, 10)
+    browser = playwright.chromium.launch(headless=True)
+    context = browser.new_context()
+    page = context.new_page()
 
-    # Test steps
-    {steps}
+    try:
+        page.goto("{target_url}")
+        page.wait_for_load_state("networkidle")
 
-    # Expected results
-    {expected}
+        # Test steps
+        {steps}
 
-    wait.until(EC.presence_of_element_located((By.TAG_NAME, 'body')))
+        # Expected results
+        {expected}
+
+    finally:
+        context.close()
+        browser.close()
 
 
 if __name__ == "__main__":
-    driver = webdriver.Chrome()
-    try:
-        test_{tc.test_case_id.lower()}(driver)
-        print("Test executed successfully.")
-    finally:
-        driver.quit()
+    with sync_playwright() as playwright:
+        test_{tc.test_case_id.lower()}(playwright)
 '''

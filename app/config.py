@@ -36,10 +36,10 @@ class Settings(BaseSettings):
     anthropic_api_key: str = Field(default="", alias="ANTHROPIC_API_KEY")
     anthropic_model: str = Field(default="claude-sonnet-4-5", alias="ANTHROPIC_MODEL")
 
-    # Selenium
-    selenium_headless: bool = Field(default=True, alias="SELENIUM_HEADLESS")
-    selenium_browser: str = Field(default="chrome", alias="SELENIUM_BROWSER")
-    selenium_timeout_seconds: int = Field(default=30, alias="SELENIUM_TIMEOUT_SECONDS")
+    # Playwright
+    playwright_headless: bool = Field(default=True, alias="PLAYWRIGHT_HEADLESS")
+    playwright_browser: str = Field(default="chromium", alias="PLAYWRIGHT_BROWSER")
+    playwright_timeout_seconds: int = Field(default=30, alias="PLAYWRIGHT_TIMEOUT_SECONDS")
 
     class Config:
         env_file = ".env"

@@ -151,3 +151,40 @@ def advance_workflow(workflow_id: str, approved: bool = True) -> Dict[str, Any]:
 def cancel_workflow(workflow_id: str) -> Dict[str, Any]:
     resp = requests.post(f"{BASE_URL}/orchestration/{workflow_id}/cancel", timeout=TIMEOUT)
     return _handle_response(resp)
+
+
+# ---------------------------------------------------------------------------
+# Copilot endpoints
+# ---------------------------------------------------------------------------
+
+def explain_artifact(artifact_id: str, query: str = "") -> Dict[str, Any]:
+    payload = {"artifact_id": artifact_id, "query": query}
+    resp = requests.post(f"{BASE_URL}/copilot/explain", json=payload, timeout=TIMEOUT)
+    return _handle_response(resp)
+
+
+def propose_edit(artifact_id: str, instruction: str) -> Dict[str, Any]:
+    payload = {"artifact_id": artifact_id, "instruction": instruction}
+    resp = requests.post(f"{BASE_URL}/copilot/propose-edit", json=payload, timeout=TIMEOUT)
+    return _handle_response(resp)
+
+
+# ---------------------------------------------------------------------------
+# Execution / rerun endpoints
+# ---------------------------------------------------------------------------
+
+
+def list_executions() -> List[Dict[str, Any]]:
+    """List all execution records for independent rerun selection."""
+    resp = requests.get(f"{BASE_URL}/executions", timeout=TIMEOUT)
+    return _handle_response(resp)
+
+
+def rerun_execution(execution_id: str, environment: str = "qa", browser: str = "chrome") -> Dict[str, Any]:
+    """Rerun a previous execution independently; creates a new immutable run record."""
+    payload = {"environment": environment, "browser": browser}
+    resp = requests.post(
+        f"{BASE_URL}/executions/{execution_id}/rerun", json=payload, timeout=TIMEOUT
+    )
+    return _handle_response(resp)
+
