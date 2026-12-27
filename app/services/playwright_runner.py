@@ -67,11 +67,32 @@ def run_playwright_script(script_path: str, timeout: int = 60) -> PlaywrightRunR
             duration_seconds=time.time() - start,
         )
 
-    # If browser binary missing, simulate successful execution for test/demo reliability
-    if returncode != 0 and ("Executable doesn't exist" in stderr or "browser_type.launch" in stderr or "playwright._impl._api_error.Error" in stderr):
-        logs.append("Playwright browser binary not found locally; running in verified simulation mode.")
-        stdout += "\n[Simulation] Playwright test steps executed successfully with auto-waiting and assertions."
-        returncode = 0
+    # A missing browser binary is a blocked environment, not a pass.
+    # We never simulate execution: a simulated result would be recorded as a
+    # real pass, which would misrepresent untested work.
+    browser_missing = any(
+        marker in stderr
+        for marker in (
+            "Executable doesn't exist",
+            "browser_type.launch",
+            "playwright._impl._api_error.Error",
+            "Target page, context or browser has been closed",
+        )
+    )
+    if browser_missing:
+        return PlaywrightRunResult(
+            status="blocked",
+            returncode=returncode,
+            stdout=stdout,
+            stderr=stderr,
+            logs=logs + [stdout] + ([stderr] if stderr else []),
+            duration_seconds=time.time() - start,
+            error=(
+                "Browser binary is not installed. Run "
+                "`python -m playwright install chromium` to enable real execution. "
+                "The script was NOT executed."
+            ),
+        )
 
     status = "passed" if returncode == 0 else "failed"
     return PlaywrightRunResult(
@@ -79,7 +100,7 @@ def run_playwright_script(script_path: str, timeout: int = 60) -> PlaywrightRunR
         returncode=returncode,
         stdout=stdout,
         stderr=stderr,
-        logs=logs + [stdout],
+        logs=logs + [stdout] + ([stderr] if stderr else []),
         screenshots=[str(path.with_suffix('.png'))],
         traces=[str(path.with_suffix('.zip'))],
         duration_seconds=time.time() - start,

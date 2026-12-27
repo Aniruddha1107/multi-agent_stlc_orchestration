@@ -46,8 +46,13 @@ def run_migrations_offline() -> None:
 
 def run_migrations_online() -> None:
     """Run migrations in 'online' mode."""
+    # Allow a test/harness to override the target URL without touching settings.
+    override_url = context.get_x_argument(as_dictionary=True).get("url")
     configuration = config.get_section(config.config_ini_section, {})
-    configuration["sqlalchemy.url"] = settings.database_url
+    if override_url:
+        configuration["sqlalchemy.url"] = override_url
+    else:
+        configuration["sqlalchemy.url"] = settings.database_url
     connectable = engine_from_config(
         configuration,
         prefix="sqlalchemy.",

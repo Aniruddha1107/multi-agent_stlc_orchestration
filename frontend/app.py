@@ -14,6 +14,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
+import json
 import streamlit as st
 
 from frontend import api_client
@@ -25,21 +26,24 @@ from frontend.components import (
     status_badge,
     version_diff,
 )
+from frontend.theme import inject_global_styles, render_page_header, COLORS
 
-PAGE_TITLE = "Agentify — Review Workspace"
+PAGE_TITLE = "Agentify — AI Software Testing & SDLC Workspace"
 ARTIFACT_TYPES = ["requirement", "scenario", "test_case", "script"]
 
 
 # ---------------------------------------------------------------------------
-# Page configuration
+# Page configuration & Custom Styling for Non-Technical Users
 # ---------------------------------------------------------------------------
 
 st.set_page_config(
     page_title=PAGE_TITLE,
-    page_icon="📋",
+    page_icon="🤖",
     layout="wide",
     initial_sidebar_state="expanded",
 )
+
+inject_global_styles()
 
 # ---------------------------------------------------------------------------
 # Session state defaults
@@ -48,35 +52,43 @@ st.set_page_config(
 if "selected_artifact_id" not in st.session_state:
     st.session_state.selected_artifact_id = None
 if "view_mode" not in st.session_state:
-    st.session_state.view_mode = "list"  # list | detail | versions | workflow
+    st.session_state.view_mode = "dashboard"  # dashboard | list | detail | versions | workflow | executions
 if "editor_content" not in st.session_state:
     st.session_state.editor_content = None
 if "confirm_action" not in st.session_state:
     st.session_state.confirm_action = None
 if "refresh_key" not in st.session_state:
     st.session_state.refresh_key = 0
+if "exec_detail_id" not in st.session_state:
+    st.session_state.exec_detail_id = None
 
 
 # ---------------------------------------------------------------------------
 # Sidebar navigation
 # ---------------------------------------------------------------------------
 
-st.sidebar.title("Agentify")
-st.sidebar.caption("Human-in-the-Loop Review Workspace")
+st.sidebar.markdown("### 🤖 Agentify")
+st.sidebar.caption("AI-Powered SDLC & Test Automation Platform")
 
 st.sidebar.divider()
+st.sidebar.markdown("**Navigation**")
 
-if st.sidebar.button("📦 Artifact List", use_container_width=True, key="nav_list"):
+if st.sidebar.button("📊 Dashboard", use_container_width=True, key="nav_dashboard"):
+    st.session_state.selected_artifact_id = None
+    st.session_state.view_mode = "dashboard"
+    st.session_state.refresh_key += 1
+
+if st.sidebar.button("📂 Artifact Review Hub", use_container_width=True, key="nav_list"):
     st.session_state.selected_artifact_id = None
     st.session_state.view_mode = "list"
     st.session_state.refresh_key += 1
 
-if st.sidebar.button("🔄 Workflow Orchestration", use_container_width=True, key="nav_workflow"):
+if st.sidebar.button("🚀 End-to-End Workflow", use_container_width=True, key="nav_workflow"):
     st.session_state.selected_artifact_id = None
     st.session_state.view_mode = "workflow"
     st.session_state.refresh_key += 1
 
-if st.sidebar.button("▶️ Executions / Reruns", use_container_width=True, key="nav_executions"):
+if st.sidebar.button("▶️ Test Executions & Reruns", use_container_width=True, key="nav_executions"):
     st.session_state.selected_artifact_id = None
     st.session_state.view_mode = "executions"
     st.session_state.refresh_key += 1
@@ -93,7 +105,7 @@ type_filter = st.sidebar.multiselect(
     key="type_filter",
 )
 
-st.sidebar.subheader("Filter by status")
+st.sidebar.subheader("Filter by review status")
 status_filter = st.sidebar.multiselect(
     "Review state",
     options=["draft", "validating", "needs_human_review", "approved", "rejected", "blocked", "stale"],
@@ -103,8 +115,8 @@ status_filter = st.sidebar.multiselect(
 )
 
 st.sidebar.divider()
-st.sidebar.caption("Backend: FastAPI")
-st.sidebar.text_input("API base URL", value=api_client.BASE_URL, key="api_url", disabled=True)
+st.sidebar.caption("System Status")
+st.sidebar.text_input("Backend API", value=api_client.BASE_URL, key="api_url", disabled=True)
 
 
 # ---------------------------------------------------------------------------
@@ -122,9 +134,14 @@ def _filtered_artifacts(artifacts: List[Dict[str, Any]]) -> List[Dict[str, Any]]
 
 
 def _load_artifacts() -> List[Dict[str, Any]]:
-    """Fetch artifacts from backend with error handling."""
+    """Fetch artifacts from backend with error handling and response normalization."""
     try:
-        return api_client.list_artifacts()
+        result = api_client.list_artifacts()
+        if isinstance(result, dict):
+            result = result.get("artifacts", result.get("items", []))
+        if not isinstance(result, list):
+            return []
+        return result
     except api_client.AgentifyAPIError as exc:
         show_error("Failed to load artifacts from backend.", str(exc))
         return []
@@ -138,39 +155,100 @@ def _parse_artifact_data(data: Any) -> Any:
     return data
 
 
+def _pretty_type(artifact_type: str) -> str:
+    """Return a plain-English label for an artifact type."""
+    labels = {
+        "requirement": "📄 Requirement",
+        "scenario": "🧪 Test Scenario",
+        "test_case": "✅ Test Case",
+        "script": "⚙️ Automation Script",
+    }
+    return labels.get(artifact_type, artifact_type.replace("_", " ").title())
+
+
+def _status_help(status: str) -> str:
+    """Return a short plain-English explanation for a review status."""
+    help_text = {
+        "draft": "Just created or edited. Needs review.",
+        "validating": "The AI is checking it automatically.",
+        "needs_human_review": "A human needs to approve or reject it.",
+        "approved": "Reviewed and approved by a human.",
+        "rejected": "Rejected during review.",
+        "blocked": "Processing is paused — input or review is needed.",
+        "stale": "Upstream work changed, so this needs a fresh review.",
+    }
+    return help_text.get(status, "")
+
+
 # ---------------------------------------------------------------------------
 # Artifact list view
 # ---------------------------------------------------------------------------
 
 def _render_artifact_list() -> None:
-    st.title("Artifact Review Workspace")
-    st.caption("Review, edit, approve, and version generated Agentify artifacts.")
+    render_page_header(
+        "Artifact Review Hub",
+        "Review, edit, approve, and version the outputs created by Agentify's AI agents. "
+        "Every item is reviewed by a human before it moves forward.",
+        icon="📂",
+    )
 
+    # Connection / empty-state guard
     artifacts = _load_artifacts()
     if not artifacts:
-        st.info("No artifacts found. Generate artifacts through the backend agents first.")
+        st.info(
+            "**No items yet.** Generate artifacts first — either start an end-to-end workflow "
+            "in the *End-to-End Workflow* tab, or ask an individual agent for output."
+        )
+        with st.expander("What is an artifact?"):
+            st.write(
+                "An artifact is any document or piece of work produced by the AI — for example, "
+                "a requirement, a test scenario, a test case, or an automation script. "
+                "Each one has a version number and a review state."
+            )
         return
 
     filtered = _filtered_artifacts(artifacts)
 
-    st.subheader(f"Artifacts ({len(filtered)})")
+    # Summary metrics
+    total = len(artifacts)
+    approved = sum(1 for a in artifacts if a.get("status") == "approved")
+    pending = sum(
+        1 for a in artifacts if a.get("status") in ("needs_human_review", "validating")
+    )
+    changes_needed = sum(
+        1 for a in artifacts if a.get("status") in ("rejected", "blocked", "stale")
+    )
+
+    m1, m2, m3, m4 = st.columns(4)
+    m1.metric("Total items", total)
+    m2.metric("Approved", approved)
+    m3.metric("Waiting for review", pending)
+    m4.metric("Needs attention", changes_needed)
+
+    st.divider()
+
+    st.subheader(f"Items ({len(filtered)})")
+
+    if not filtered:
+        st.info("No items match the current filters. Adjust the filters in the left sidebar.")
+        return
 
     # Header row
-    h_cols = st.columns([0.5, 1.2, 1.4, 1.2, 1.2, 2.0, 1.0])
+    h_cols = st.columns([1.3, 1.4, 1.3, 1.3, 1.3, 2.4, 1.2])
     for col, label in zip(
         h_cols,
-        ["ID", "Type", "Version", "Status", "Source ID", "Created / Updated", "Action"],
+        ["Readable ID", "Type", "Version", "Review state", "Source ID", "Created / Updated", "Action"],
     ):
         col.markdown(f"**{label}**")
 
     st.divider()
 
     for artifact in filtered:
-        cols = st.columns([0.5, 1.2, 1.4, 1.2, 1.2, 2.0, 1.0])
+        cols = st.columns([1.3, 1.4, 1.3, 1.3, 1.3, 2.4, 1.2])
 
-        short_id = artifact["id"][:8]
-        cols[0].code(short_id, language="text")
-        cols[1].markdown(artifact.get("type", "—"))
+        rid = artifact.get("readable_id") or artifact["id"][:8]
+        cols[0].markdown(f"**{rid}**")
+        cols[1].markdown(_pretty_type(artifact.get("type", "—")))
         cols[2].markdown(f"v{artifact.get('version', '—')}")
 
         status_col = cols[3]
@@ -184,7 +262,7 @@ def _render_artifact_list() -> None:
         )
 
         detail_key = f"view_{artifact['id']}"
-        if cols[6].button("View", key=detail_key, use_container_width=True):
+        if cols[6].button("Review", key=detail_key, use_container_width=True):
             st.session_state.selected_artifact_id = artifact["id"]
             st.session_state.view_mode = "detail"
             st.session_state.editor_content = None
@@ -199,18 +277,22 @@ def _render_artifact_detail(artifact_id: str) -> None:
     try:
         artifact = api_client.get_artifact(artifact_id)
     except api_client.AgentifyAPIError as exc:
-        show_error("Failed to load artifact details.", str(exc))
+        show_error("Could not load the item details.", str(exc))
         if st.button("← Back to list", key="back_from_error"):
             st.session_state.selected_artifact_id = None
             st.session_state.view_mode = "list"
             st.rerun()
         return
     except Exception as exc:
-        show_error("Cannot connect to backend.", str(exc))
+        show_error("Cannot connect to the backend.", str(exc))
         return
 
-    st.title(f"Artifact — {artifact.get('type', 'unknown')}")
-    st.caption(f"ID: {artifact['id']} · Version {artifact.get('version')} · Source: {artifact.get('source_id') or '—'}")
+    rid = artifact.get("readable_id") or artifact["id"]
+    st.title(_pretty_type(artifact.get("type", "unknown")))
+    st.caption(
+        f"Readable ID: {rid} · UUID: {artifact['id']} · Version {artifact.get('version')} · "
+        f"Source: {artifact.get('source_id') or '—'}"
+    )
 
     # Back button
     if st.button("← Back to list", key="back_to_list"):
@@ -220,46 +302,59 @@ def _render_artifact_detail(artifact_id: str) -> None:
 
     st.divider()
 
-    # Status banner
+    # Status banner with plain-English explanation
     status_col, version_col = st.columns([2, 1])
     with status_col:
         st.subheader("Review Status")
         status_badge(artifact.get("status"))
         st.write(f"Current state: **{artifact.get('status', '—').replace('_', ' ').title()}**")
+        if artifact.get("status"):
+            st.caption(f"{_status_help(artifact.get('status', ''))}")
     with version_col:
         st.metric("Version", artifact.get("version", "—"))
 
-    st.divider()
+    # What changed (most recent change note)
+    if artifact.get("change_description"):
+        with st.container():
+            st.info(f"**Last change:** {artifact['change_description']}")
 
-    # Tabs: Content | Edit | Review | Versions | Downstream | Copilot
+    # Tabs: Content | Edit | Review & Comments | Version History | Downstream Impact | Copilot
     tab_content, tab_edit, tab_review, tab_versions, tab_downstream, tab_copilot = st.tabs(
-        ["Content", "Edit", "Review & Comments", "Version History", "Downstream Impact", "Copilot"]
+        ["📄 Content", "✏️ Edit", "🔍 Review & Comments", "📚 Version History", "🔗 Downstream Impact", "🤖 Copilot"]
     )
 
     # ---- Content tab ----
     with tab_content:
-        st.subheader("Artifact Content")
+        st.subheader("What was created")
+        st.info(
+            "This is the current content of the item. You can review it, make changes, "
+            "or ask the Copilot to suggest edits."
+        )
         render_artifact_content(artifact.get("data"))
-        if artifact.get("change_description"):
-            st.caption(f"Change note: {artifact['change_description']}")
         if artifact.get("reviewer_info"):
             st.caption(f"Last reviewer: {artifact['reviewer_info']}")
 
     # ---- Edit tab ----
     with tab_edit:
-        st.subheader("Edit Artifact Content")
+        st.subheader("Edit Content")
         st.info(
-            "Editing creates a new immutable version and resets the review state to draft. "
-            "Downstream artifacts that depend on this one will be marked stale if it was approved."
+            "Editing creates a **new version** and resets the review state to draft. "
+            "Downstream items that depend on this one will be marked stale if it was approved."
         )
 
         current_data = artifact.get("data", {})
         if st.session_state.editor_content is None:
             st.session_state.editor_content = current_data
 
+        try:
+            editor_value = json.dumps(st.session_state.editor_content, indent=2, ensure_ascii=False)
+        except (TypeError, ValueError) as exc:
+            editor_value = str(st.session_state.editor_content)
+            show_error("Could not serialize artifact content for editing.", str(exc))
+
         edited_json = st.text_area(
-            "Artifact content (JSON)",
-            value=json.dumps(st.session_state.editor_content, indent=2, ensure_ascii=False),
+            "Item content (JSON)",
+            value=editor_value,
             height=400,
             key=f"editor_{artifact_id}",
         )
@@ -294,7 +389,7 @@ def _render_artifact_detail(artifact_id: str) -> None:
                         )
                         if result.get("downstream_stale_artifacts"):
                             st.warning(
-                                "Downstream artifacts marked stale: "
+                                "Downstream items marked stale: "
                                 + ", ".join(result["downstream_stale_artifacts"])
                             )
                         st.session_state.editor_content = None
@@ -313,6 +408,8 @@ def _render_artifact_detail(artifact_id: str) -> None:
         current_status = artifact.get("status", "")
 
         st.write(f"Current state: **{current_status.replace('_', ' ').title()}**")
+        if current_status:
+            st.caption(f"{_status_help(current_status)}")
 
         # Determine available actions based on backend transition rules
         allowed_actions = {
@@ -327,6 +424,12 @@ def _render_artifact_detail(artifact_id: str) -> None:
 
         st.write("Available actions:")
         action_options = allowed_actions.get(current_status, ["Edit (creates new draft)"])
+
+        if current_status in ("approved", "rejected", "blocked"):
+            st.info(
+                "To approve or reject this item, use the Edit tab to save a new draft version, "
+                "then submit it for review again."
+            )
 
         selected_action = st.radio(
             "Choose review action",
@@ -418,6 +521,10 @@ def _render_artifact_detail(artifact_id: str) -> None:
     # ---- Version History tab ----
     with tab_versions:
         st.subheader("Version History")
+        st.caption(
+            "Every time the content is changed, a new version is created. "
+            "You can compare any two versions side by side."
+        )
         try:
             versions_result = api_client.get_versions(artifact_id)
             versions = versions_result.get("versions", [])
@@ -482,28 +589,28 @@ def _render_artifact_detail(artifact_id: str) -> None:
     with tab_downstream:
         st.subheader("Downstream Impact")
         st.write(
-            "When an upstream artifact is edited or approved, downstream artifacts "
+            "When an upstream item is edited or approved, downstream items "
             "that reference it (via `source_id`) are marked stale and must be "
             "reviewed before proceeding."
         )
 
         current_status = artifact.get("status", "")
         if current_status == "stale":
-            st.warning("This artifact is currently **stale** — an upstream dependency changed.")
+            st.warning("This item is currently **stale** — an upstream dependency changed.")
         elif current_status == "blocked":
-            st.error("This artifact is **blocked** — review or input is required before it can proceed.")
+            st.error("This item is **blocked** — review or input is required before it can proceed.")
 
-        # Find downstream artifacts (children where source_id == this artifact)
+        # Find downstream items (children where source_id == this item)
         all_artifacts = _load_artifacts()
         downstream = [a for a in all_artifacts if a.get("source_id") == artifact_id]
 
         if downstream:
-            st.write(f"**{len(downstream)} downstream artifact(s)** depend on this one:")
+            st.write(f"**{len(downstream)} downstream item(s)** depend on this one:")
             for child in downstream:
                 with st.container():
                     c_cols = st.columns([1.2, 1.4, 2.0, 1.2, 1.2])
                     c_cols[0].code(child["id"][:8], language="text")
-                    c_cols[1].markdown(child.get("type", "—"))
+                    c_cols[1].markdown(_pretty_type(child.get("type", "—")))
                     status_badge(child.get("status"))
                     c_cols[3].markdown(f"v{child.get('version', '—')}")
                     c_cols[4].markdown(child.get("status", "—").replace("_", " ").title())
@@ -514,14 +621,19 @@ def _render_artifact_detail(artifact_id: str) -> None:
                         st.rerun()
                     st.divider()
         else:
-            st.info("No downstream artifacts depend on this one.")
+            st.info("No downstream items depend on this one.")
 
     # ---- Copilot tab ----
     with tab_copilot:
         st.subheader("Agentify Copilot")
+        st.write(
+            "Ask questions about this item and get a plain-English explanation, "
+            "or request a controlled edit. Suggested changes are shown as a "
+            "diff before anything is saved."
+        )
 
         # Explanation section
-        if st.button("Explain Artifact", key="copilot_explain"):
+        if st.button("Explain This Artifact", key="copilot_explain"):
             try:
                 res = api_client.explain_artifact(artifact_id)
                 st.markdown(res["explanation"])
@@ -531,32 +643,41 @@ def _render_artifact_detail(artifact_id: str) -> None:
         st.divider()
 
         # Edit suggestion section
-        st.write("Propose controlled edits:")
-        instruction = st.text_input("What would you like to change?", key="copilot_edit_instr")
-        if st.button("Propose Edit", key="copilot_propose"):
+        st.write("Propose a change:")
+        instruction = st.text_input(
+            "What would you like to change?",
+            placeholder="e.g., Add a negative scenario for identical airports",
+            key="copilot_edit_instr",
+        )
+        if st.button("Propose Change", key="copilot_propose"):
             if instruction:
                 try:
                     res = api_client.propose_edit(artifact_id, instruction)
                     st.subheader("Proposed Change")
-                    st.write(f"Instruction: {res['instruction']}")
-                    st.markdown("**Diff:**")
+                    st.write(f"Request: {res['instruction']}")
+                    st.markdown("**What changes:**")
                     render_diff(res["diff"])
-                    # Store for potential save
-                    st.session_state.copilot_proposal = res
+                    # Store for potential save (scoped per artifact)
+                    st.session_state[f"copilot_proposal_{artifact_id}"] = res
                 except Exception as e:
                     show_error("Failed to propose edit", str(e))
 
-        if "copilot_proposal" in st.session_state and st.session_state.copilot_proposal:
-            prop = st.session_state.copilot_proposal
-            if st.button("Save Proposal", type="primary", key="copilot_save"):
+        proposal_key = f"copilot_proposal_{artifact_id}"
+        if proposal_key in st.session_state and st.session_state[proposal_key]:
+            prop = st.session_state[proposal_key]
+            st.info(
+                "Nothing has been saved yet. Review the diff above, then save "
+                "as a new version if it is correct."
+            )
+            if st.button("Save as New Version", type="primary", key="copilot_save"):
                 try:
                     api_client.edit_artifact(
                         artifact_id,
                         prop["proposed_data"],
                         change_description=f"Copilot proposal: {prop['instruction']}"
                     )
-                    show_success("Proposed edit saved as new version.")
-                    st.session_state.copilot_proposal = None
+                    show_success("Proposed edit saved as a new version.")
+                    st.session_state[proposal_key] = None
                     st.session_state.refresh_key += 1
                     st.rerun()
                 except Exception as e:
@@ -569,8 +690,11 @@ def _render_artifact_detail(artifact_id: str) -> None:
 # ---------------------------------------------------------------------------
 
 def _render_workflow() -> None:
-    st.header("🔄 End-to-End Workflow Orchestration")
-    st.caption("Start, monitor, and approve multi-agent workflows (Jira → Requirement → Scenario → Test Case → Automation → Execution → Report)")
+    render_page_header(
+        "End-to-End Workflow Orchestration",
+        "Start, monitor, and approve multi-agent workflows (Jira → Requirement → Scenario → Test Case → Automation → Execution → Report)",
+        icon="🚀",
+    )
 
     # Initialize workflow session state
     if "workflow_state" not in st.session_state:
@@ -716,28 +840,28 @@ def _render_workflow() -> None:
 # ---------------------------------------------------------------------------
 
 def _render_executions() -> None:
-    """Render the independent test-case rerun view.
-
-    Lists all previous execution records and allows the user to rerun any saved
-    test case/script independently of the original agent workflow.
-    """
-    st.title("Executions & Independent Reruns")
-    st.caption(
-        "View previous execution records and rerun any saved test case/script "
-        "independently at any time. Each rerun creates a new immutable run record."
+    """Render the execution history and independent rerun workspace."""
+    render_page_header(
+        "Executions & Independent Reruns",
+        "Monitor execution history, inspect evidence, and rerun saved test cases/scripts. "
+        "Each rerun creates a new immutable run record.",
+        icon="▶️",
     )
 
-    if st.button("← Back to list", key="back_from_executions"):
+    if st.session_state.get("exec_detail_id"):
+        _render_execution_detail(st.session_state.exec_detail_id)
+        return
+
+    if st.button("← Back to Artifact Review Hub", key="back_from_executions"):
         st.session_state.selected_artifact_id = None
         st.session_state.view_mode = "list"
         st.rerun()
 
     st.divider()
 
-    # Load executions
     try:
         result = api_client.list_executions()
-        executions = result.get("executions", [])
+        executions = result.get("executions", []) if isinstance(result, dict) else (result or [])
     except api_client.AgentifyAPIError as exc:
         show_error("Failed to load executions from backend.", str(exc))
         executions = []
@@ -749,46 +873,65 @@ def _render_executions() -> None:
         st.info("No execution records found yet. Run a test case or workflow to generate records.")
         return
 
-    st.subheader(f"Execution History ({len(executions)})")
-
-    # Filter controls
-    col_f1, col_f2 = st.columns([2, 2])
+    col_f1, col_f2, col_f3 = st.columns([2, 2, 2])
     with col_f1:
         status_filter = st.multiselect(
-            "Filter by status",
+            "Status",
             options=["passed", "failed", "blocked", "skipped"],
             default=[],
             key="exec_status_filter",
         )
     with col_f2:
-        search_id = st.text_input("Search execution ID / artifact ID", key="exec_search_id")
+        type_filter = st.multiselect(
+            "Execution type",
+            options=sorted({e.get("execution_type", "standard") for e in executions}),
+            default=[],
+            key="exec_type_filter",
+        )
+    with col_f3:
+        search_id = st.text_input("Search readable ID / test case / project", key="exec_search_id")
 
     filtered = executions
     if status_filter:
         filtered = [e for e in filtered if e.get("status") in status_filter]
+    if type_filter:
+        filtered = [e for e in filtered if e.get("execution_type", "standard") in type_filter]
     if search_id:
-        filtered = [e for e in filtered if search_id.lower() in e.get("id", "").lower() or search_id.lower() in e.get("artifact_id", "").lower()]
+        q = search_id.lower()
+        filtered = [
+            e for e in filtered
+            if q in str(e.get("readable_id", "")).lower()
+            or q in str(e.get("id", "")).lower()
+            or q in str(e.get("artifact_id", "")).lower()
+            or q in str(e.get("project_key", "")).lower()
+        ]
 
-    # Execution list table
+    st.caption(f"Showing {len(filtered)} of {len(executions)} executions")
+
     for exec_rec in filtered:
+        rid = exec_rec.get("readable_id") or exec_rec.get("id", "—")
         with st.container():
-            cols = st.columns([1.6, 1.4, 1.0, 1.6, 1.6, 2.2])
-            short_id = exec_rec["id"][:8]
-            cols[0].code(short_id, language="text")
-            cols[1].code(exec_rec.get("artifact_id", "—")[:8], language="text")
-            status_badge(exec_rec.get("status", "—"))
+            cols = st.columns([1.8, 1.2, 1.0, 1.2, 1.6, 1.2, 1.2])
+            cols[0].markdown(f"**{rid}**")
+            cols[1].code(str(exec_rec.get("artifact_id", "—"))[:8], language="text")
+            with cols[2]:
+                status_badge(exec_rec.get("status", "—"))
             cols[3].caption(f"{exec_rec.get('duration_seconds', '—')}s")
-            cols[4].caption(str(exec_rec.get("created_at", ""))[:16])
-            if cols[5].button("Rerun", key=f"rerun_{exec_rec['id']}", use_container_width=True):
+            cols[4].caption(str(exec_rec.get("created_at", ""))[:19])
+            if cols[5].button("Details", key=f"details_{exec_rec['id']}", use_container_width=True):
+                st.session_state.exec_detail_id = exec_rec["id"]
+                st.rerun()
+            if cols[6].button("Rerun", key=f"rerun_{exec_rec['id']}", use_container_width=True):
                 st.session_state.pending_rerun_id = exec_rec["id"]
                 st.rerun()
             st.divider()
 
-    # Pending rerun confirmation
     if st.session_state.get("pending_rerun_id"):
         st.divider()
         st.subheader("Confirm Rerun")
-        st.warning(f"You are about to rerun execution **{st.session_state.pending_rerun_id[:8]}**. This creates a new immutable run record.")
+        pending = next((e for e in executions if e.get("id") == st.session_state.pending_rerun_id), {})
+        pending_rid = pending.get("readable_id") or st.session_state.pending_rerun_id
+        st.warning(f"You are about to rerun **{pending_rid}**. This creates a new immutable run record.")
 
         c1, c2, c3 = st.columns([1, 1, 2])
         with c1:
@@ -807,7 +950,11 @@ def _render_executions() -> None:
                         environment=env,
                         browser=browser,
                     )
-                    show_success(f"Rerun completed: {res.get('result', {}).get('status', 'success')}")
+                    new_id = res.get("result", {}).get("execution_id") or res.get("result", {}).get("readable_id")
+                    msg = "Rerun completed"
+                    if new_id:
+                        msg += f": {new_id}"
+                    show_success(msg)
                     st.session_state.pending_rerun_id = None
                     st.session_state.refresh_key += 1
                     st.rerun()
@@ -820,6 +967,124 @@ def _render_executions() -> None:
                 st.rerun()
 
 
+def _render_execution_detail(exec_id: str) -> None:
+    """Render a single execution detail view with evidence and lineage."""
+    try:
+        result = api_client.list_executions()
+        executions = result.get("executions", []) if isinstance(result, dict) else (result or [])
+    except Exception as exc:
+        show_error("Cannot load execution details.", str(exc))
+        executions = []
+
+    exec_rec = next((e for e in executions if e.get("id") == exec_id), None)
+    if not exec_rec:
+        show_error("Execution not found.")
+        if st.button("← Back to list", key="back_detail_missing"):
+            st.session_state.exec_detail_id = None
+            st.rerun()
+        return
+
+    rid = exec_rec.get("readable_id") or exec_rec.get("id")
+    render_page_header(f"Execution {rid}", "Execution details, evidence, and rerun lineage.", icon="▶️")
+
+    if st.button("← Back to execution list", key="back_detail"):
+        st.session_state.exec_detail_id = None
+        st.rerun()
+
+    st.divider()
+
+    with st.container():
+        c1, c2, c3, c4 = st.columns(4)
+        c1.metric("Status", str(exec_rec.get("status", "—")).title())
+        c2.metric("Duration", f"{exec_rec.get('duration_seconds', '—')}s")
+        c3.metric("Artifact", str(exec_rec.get("artifact_id", "—"))[:8])
+        c4.metric("Created", str(exec_rec.get("created_at", ""))[:19])
+
+    st.write("**Readable ID:**", rid)
+    st.write("**UUID:**", exec_rec.get("id"))
+    if exec_rec.get("parent_execution_id"):
+        parent = next((e for e in executions if e.get("id") == exec_rec.get("parent_execution_id")), None)
+        parent_rid = parent.get("readable_id") if parent else exec_rec.get("parent_execution_id")
+        st.write("**Parent execution:**", parent_rid)
+    else:
+        st.write("**Parent execution:**", "— (original run)")
+
+    if exec_rec.get("project_key"):
+        st.write("**Project key:**", exec_rec.get("project_key"))
+
+    st.divider()
+    st.subheader("Evidence")
+    if exec_rec.get("logs"):
+        with st.expander("Logs", expanded=True):
+            st.code(exec_rec.get("logs"), language="text")
+    else:
+        st.info("Logs are not available for this execution.")
+
+    if exec_rec.get("evidence_path"):
+        st.write("**Evidence path:**", exec_rec.get("evidence_path"))
+    else:
+        st.info("No evidence file path recorded.")
+
+    if exec_rec.get("script_path"):
+        st.write("**Script path:**", exec_rec.get("script_path"))
+    if exec_rec.get("checksum"):
+        st.write("**Checksum:**", exec_rec.get("checksum"))
+
+    if exec_rec.get("script_content"):
+        with st.expander("Script content"):
+            st.code(exec_rec.get("script_content"), language="python")
+    else:
+        st.info("Script content is not stored on this execution record.")
+
+    st.divider()
+    st.subheader("Rerun lineage")
+    children = [e for e in executions if e.get("parent_execution_id") == exec_id]
+    if children:
+        for child in children:
+            child_rid = child.get("readable_id") or child.get("id")
+            st.write(f"- {child_rid} ({child.get('status')}) · {str(child.get('created_at', ''))[:19]}")
+    else:
+        st.caption("No reruns have been created from this execution.")
+
+    st.divider()
+    if st.button("Rerun this execution", type="primary", key="detail_rerun"):
+        st.session_state.pending_rerun_id = exec_id
+        st.session_state.exec_detail_id = None
+        st.rerun()
+
+
+# ---------------------------------------------------------------------------
+# Dashboard view
+# ---------------------------------------------------------------------------
+
+def _render_dashboard() -> None:
+    render_page_header("Agentify Dashboard", "Project overview, artifact status, and recent activity.", icon="📊")
+    artifacts = _load_artifacts()
+    try:
+        result = api_client.list_executions()
+        executions = result.get("executions", []) if isinstance(result, dict) else (result or [])
+    except Exception:
+        executions = []
+
+    m1, m2, m3, m4 = st.columns(4)
+    m1.metric("Artifacts", len(artifacts))
+    m2.metric("Approved", sum(1 for a in artifacts if a.get("status") == "approved"))
+    m3.metric("Needs review", sum(1 for a in artifacts if a.get("status") in ("needs_human_review", "validating")))
+    m4.metric("Executions", len(executions))
+
+    st.divider()
+    st.subheader("Recent artifacts")
+    for a in sorted(artifacts, key=lambda x: str(x.get("updated_at", "")), reverse=True)[:10]:
+        rid = a.get("readable_id") or a.get("id", "—")
+        st.write(f"- **{rid}** · {_pretty_type(a.get('type','—'))} · {a.get('status')} · v{a.get('version')}")
+
+    st.divider()
+    st.subheader("Recent executions")
+    for e in executions[:10]:
+        rid = e.get("readable_id") or e.get("id", "—")
+        st.write(f"- **{rid}** · {e.get('status')} · {str(e.get('created_at',''))[:19]}")
+
+
 # ---------------------------------------------------------------------------
 # Router
 # ---------------------------------------------------------------------------
@@ -827,6 +1092,8 @@ def _render_executions() -> None:
 def main() -> None:
     if st.session_state.view_mode == "detail" and st.session_state.selected_artifact_id:
         _render_artifact_detail(st.session_state.selected_artifact_id)
+    elif st.session_state.view_mode == "dashboard":
+        _render_dashboard()
     elif st.session_state.view_mode == "workflow":
         _render_workflow()
     elif st.session_state.view_mode == "executions":

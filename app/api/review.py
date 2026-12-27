@@ -68,6 +68,7 @@ def list_artifacts(db: Session = Depends(get_db)):
     return [
         {
             "id": a.id,
+            "readable_id": a.readable_id,
             "type": a.type,
             "version": a.version,
             "status": a.status,
@@ -172,17 +173,6 @@ def review_artifact(artifact_id: str, review: ArtifactReview, db: Session = Depe
 
     _validate_transition(artifact.status, target_status)
 
-    # Save version record
-    version_record = ArtifactVersion(
-        artifact_id=artifact.id,
-        version=artifact.version,
-        status=artifact.status,
-        data=artifact.data,
-        change_description=f"Status changed from {artifact.status} to {target_status} via review ({action})",
-        reviewer_info=review.reviewer_info or "reviewer",
-    )
-    db.add(version_record)
-
     artifact.status = target_status
     artifact.reviewer_info = review.reviewer_info or "reviewer"
     artifact.updated_at = datetime.now(timezone.utc)
@@ -231,6 +221,15 @@ def get_artifact_versions(artifact_id: str, db: Session = Depends(get_db)):
         }
         for v in versions
     ]
+    # Add current version as the latest in history
+    history.append({
+        "version": artifact.version,
+        "status": artifact.status,
+        "data": artifact.data,
+        "change_description": artifact.change_description,
+        "reviewer_info": artifact.reviewer_info,
+        "created_at": artifact.updated_at,
+    })
 
     return {"artifact_id": artifact_id, "versions": history}
 

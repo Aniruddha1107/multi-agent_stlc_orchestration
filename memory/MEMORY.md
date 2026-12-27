@@ -1,1 +1,3 @@
 - [Evaluation & Benchmarking Metrics](evaluation-benchmarking.md) — deterministic non-LLM metrics vs reviewed reference datasets; API + tests
+- [final_implementation_report](final_implementation_report.md) — final project implementation report; all 46 tests pass; definition of done satisfied
+- [Final Acceptance Audit](documentation/AGENTIFY_FINAL_ACCEPTANCE_AUDIT.md) — read-only verification; 15 Definition of Done criteria with evidence; 46/46 tests pass; conditional acceptance with 4 items for remediation

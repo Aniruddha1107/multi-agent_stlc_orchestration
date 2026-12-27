@@ -115,6 +115,15 @@ class TestCaseOutput(BaseModel):
 
 # --- Automation Script Generation Agent ---
 
+class StepTraceability(BaseModel):
+    step_index: int
+    step_description: str
+    action_type: str  # navigate, click, fill, assert, wait, screenshot
+    target_locator: Optional[str] = None
+    expected_result: Optional[str] = None
+    assertion_type: Optional[str] = None  # to_be_visible, to_have_text, to_have_url, custom
+
+
 class AutomationInput(BaseModel):
     test_case: TestCaseOutput
     target_url: str
@@ -127,6 +136,8 @@ class AutomationOutput(BaseModel):
     framework: str
     script_content: str
     script_path: str
+    checksum: Optional[str] = None
+    traceability_matrix: List[StepTraceability] = Field(default_factory=list)
 
 
 # --- Test Execution Agent ---
@@ -135,8 +146,20 @@ class ExecutionInput(BaseModel):
     script_id: str
     script_content: str
     script_path: str
+    checksum: Optional[str] = None
+    artifact_version: Optional[int] = None
     environment: str = "qa"
     browser: str = "chrome"
+    parent_execution_id: Optional[str] = None
+    project_key: Optional[str] = None
+
+
+class Diagnostics(BaseModel):
+    exception_type: Optional[str] = None
+    failed_step_index: Optional[int] = None
+    failed_locator: Optional[str] = None
+    error_message: Optional[str] = None
+    stack_trace: Optional[str] = None
 
 
 class ExecutionOutput(BaseModel):
@@ -148,6 +171,8 @@ class ExecutionOutput(BaseModel):
     screenshots: List[str] = Field(default_factory=list)
     evidence_path: Optional[str] = None
     failure_classification: Optional[str] = None
+    diagnostics: Optional[Diagnostics] = None
+
 
 
 # --- Reporting Agent ---

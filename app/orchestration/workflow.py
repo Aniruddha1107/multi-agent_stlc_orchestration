@@ -21,6 +21,7 @@ from app.api.agents.automation_agent import AutomationAgent
 from app.api.agents.execution_agent import ExecutionAgent
 from app.api.agents.reporting_agent import ReportingAgent
 from app.services.cost_tracker import tracker
+from app.services.artifact_persistence import persist_agent_artifact
 
 from app.schemas import (
     JiraStoryInput,
@@ -188,6 +189,13 @@ class WorkflowOrchestrator:
                     record["status"] = "failed"
                     state.history.append(record)
                     return
+                # Persist as reviewable artifact
+                try:
+                    art_id = persist_agent_artifact("requirement", result)
+                    if art_id:
+                        state.artifacts["requirement_artifact_id"] = art_id
+                except Exception:
+                    pass
                 # Pause for human approval of requirement artifact
                 state.paused = True
                 state.pause_reason = "Requirement artifact requires human review/approval before proceeding."
@@ -213,6 +221,13 @@ class WorkflowOrchestrator:
                     record["status"] = "failed"
                     state.history.append(record)
                     return
+                try:
+                    req_id = state.artifacts.get("requirement_artifact_id")
+                    art_id = persist_agent_artifact("scenario", result, source_artifact_id=req_id)
+                    if art_id:
+                        state.artifacts["scenario_artifact_id"] = art_id
+                except Exception:
+                    pass
                 state.paused = True
                 state.pause_reason = "Scenario artifact requires human review/approval before proceeding."
                 record["status"] = result.get("status")
@@ -237,6 +252,13 @@ class WorkflowOrchestrator:
                     record["status"] = "failed"
                     state.history.append(record)
                     return
+                try:
+                    scen_id = state.artifacts.get("scenario_artifact_id")
+                    art_id = persist_agent_artifact("test_case", result, source_artifact_id=scen_id)
+                    if art_id:
+                        state.artifacts["test_case_artifact_id"] = art_id
+                except Exception:
+                    pass
                 state.paused = True
                 state.pause_reason = "Test case artifact requires human review/approval before proceeding."
                 record["status"] = result.get("status")
@@ -267,6 +289,13 @@ class WorkflowOrchestrator:
                     record["status"] = "failed"
                     state.history.append(record)
                     return
+                try:
+                    tc_id = state.artifacts.get("test_case_artifact_id")
+                    art_id = persist_agent_artifact("automation", result, source_artifact_id=tc_id)
+                    if art_id:
+                        state.artifacts["automation_artifact_id"] = art_id
+                except Exception:
+                    pass
                 state.paused = True
                 state.pause_reason = "Automation script requires human review/approval before proceeding."
                 record["status"] = result.get("status")
@@ -295,6 +324,13 @@ class WorkflowOrchestrator:
                     record["status"] = "failed"
                     state.history.append(record)
                     return
+                try:
+                    auto_id = state.artifacts.get("automation_artifact_id")
+                    art_id = persist_agent_artifact("execution", result, source_artifact_id=auto_id)
+                    if art_id:
+                        state.artifacts["execution_artifact_id"] = art_id
+                except Exception:
+                    pass
                 state.current_stage = WorkflowStage.REPORTING
                 record["status"] = result.get("status")
                 state.history.append(record)
@@ -313,6 +349,13 @@ class WorkflowOrchestrator:
                     record["status"] = "failed"
                     state.history.append(record)
                     return
+                try:
+                    exec_id = state.artifacts.get("execution_artifact_id")
+                    art_id = persist_agent_artifact("reporting", result, source_artifact_id=exec_id)
+                    if art_id:
+                        state.artifacts["report_artifact_id"] = art_id
+                except Exception:
+                    pass
                 state.current_stage = WorkflowStage.COMPLETED
                 state.completed_at = datetime.now(timezone.utc).isoformat()
                 record["status"] = "success"

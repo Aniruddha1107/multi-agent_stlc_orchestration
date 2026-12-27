@@ -11,9 +11,18 @@ from app.api.agents.test_case_agent import TestCaseAgent
 from app.api.agents.automation_agent import AutomationAgent
 from app.api.agents.execution_agent import ExecutionAgent
 from app.api.agents.reporting_agent import ReportingAgent
+from app.schemas import (
+    RequirementInput,
+    ScenarioInput,
+    TestCaseInput,
+    AutomationInput,
+    ExecutionInput,
+    ReportInput,
+)
 from app.services.cost_tracker import tracker
 from app.database import SessionLocal
 from app.models.models import Execution as ExecutionModel
+from app.services.artifact_persistence import persist_agent_artifact
 
 router = APIRouter()
 
@@ -50,8 +59,36 @@ async def run_agent(request: AgentRequest):
     if not agent:
         return {"status": "error", "message": f"Unknown agent: {request.agent}"}
 
+    # Convert dict input to the appropriate Pydantic schema for the agent
+    input_dict = request.input
+    try:
+        if request.agent == "requirement":
+            validated_input = RequirementInput(**input_dict)
+        elif request.agent == "scenario":
+            validated_input = ScenarioInput(**input_dict)
+        elif request.agent == "test_case":
+            validated_input = TestCaseInput(**input_dict)
+        elif request.agent == "automation":
+            validated_input = AutomationInput(**input_dict)
+        elif request.agent == "execution":
+            validated_input = ExecutionInput(**input_dict)
+        elif request.agent == "reporting":
+            validated_input = ReportInput(**input_dict)
+        else:
+            validated_input = input_dict
+    except Exception as exc:
+        logger = __import__("logging").getLogger("agentify.routes")
+        logger.exception("Failed to validate input for agent %s", request.agent)
+        return {"status": "error", "message": f"Invalid input for agent {request.agent}: {str(exc)}"}
+
     with tracker.track(agent.name):
-        return agent.run(request.input)
+        result = agent.run(validated_input)
+    # Persist agent output as a reviewable Artifact so it appears in the Artifact Review Hub.
+    try:
+        persist_agent_artifact(request.agent, result)
+    except Exception:
+        pass
+    return result
 
 
 @router.get("/costs")
@@ -87,11 +124,18 @@ async def list_executions():
             "executions": [
                 {
                     "id": row.id,
+                    "readable_id": row.readable_id,
                     "artifact_id": row.artifact_id,
                     "status": row.status,
                     "duration_seconds": row.duration_seconds,
                     "logs": row.logs,
                     "evidence_path": row.evidence_path,
+                    "execution_type": getattr(row, "execution_type", None) or "standard",
+                    "parent_execution_id": getattr(row, "parent_execution_id", None),
+                    "project_key": getattr(row, "project_key", None),
+                    "script_path": getattr(row, "script_path", None),
+                    "checksum": getattr(row, "checksum", None),
+                    "script_content": getattr(row, "script_content", None),
                     "created_at": row.created_at.isoformat() if row.created_at else None,
                 }
                 for row in rows
@@ -118,31 +162,59 @@ async def rerun_execution(
         if not row:
             return {"status": "error", "message": f"Execution {execution_id} not found"}
 
-        # Find the artifact/script associated with this execution
         from app.api.agents.execution_agent import ExecutionAgent
         from app.schemas import ExecutionInput
 
         agent = ExecutionAgent()
 
-        # We need to read the artifact to get script content
-        artifact = db.execute(
-            __import__("sqlalchemy").select(__import__("app.models.models", fromlist=["Artifact"]).Artifact).where(
-                __import__("app.models.models", fromlist=["Artifact"]).Artifact.id == row.artifact_id
-            )
-        ).scalar_one_or_none()
+        # Prioritize script content stored directly on execution record, falling back to artifact data or path
+        script_content = row.script_content or ""
+        script_path = row.script_path or ""
+        checksum = row.checksum or ""
 
-        if not artifact:
-            return {"status": "error", "message": f"Script artifact {row.artifact_id} not found"}
+        artifact_id = row.artifact_id
+        if not script_content and artifact_id:
+            artifact = db.execute(
+                __import__("sqlalchemy").select(__import__("app.models.models", fromlist=["Artifact"]).Artifact).where(
+                    __import__("app.models.models", fromlist=["Artifact"]).Artifact.id == artifact_id
+                )
+            ).scalar_one_or_none()
+            if artifact and artifact.data:
+                script_content = artifact.data.get("script_content", script_content)
+                script_path = artifact.data.get("script_path", script_path)
+                checksum = artifact.data.get("checksum", checksum)
 
-        script_content = artifact.data.get("script_content", "") if artifact.data else ""
-        script_path = artifact.data.get("script_path", "") if artifact.data else ""
+        if not script_content and script_path:
+            import pathlib
+            p = pathlib.Path(script_path)
+            if p.exists():
+                script_content = p.read_text(encoding="utf-8")
+
+        if not script_content:
+            return {
+                "status": "error",
+                "message": f"Script content is unavailable for execution {execution_id}. Artifact or script file missing.",
+            }
+
+        # Derive project_key from the artifact data if available, so rerun records
+        # get a proper readable_id instead of falling back to None/project_key=None
+        project_key_from_artifact = None
+        if row.artifact_id:
+            from app.models.models import Artifact as ArtifactModel
+            artifact = db.query(ArtifactModel).filter(ArtifactModel.id == row.artifact_id).first()
+            if artifact and artifact.data:
+                project_key_from_artifact = artifact.data.get("project_key")
 
         execution_input = ExecutionInput(
             script_id=row.artifact_id,
             script_content=script_content,
             script_path=script_path,
+            checksum=checksum,
+            artifact_version=row.artifact_version,
             environment=body.environment,
             browser=body.browser,
+            parent_execution_id=row.id,
+            project_key=project_key_from_artifact,
         )
 
         result = agent.run(execution_input)

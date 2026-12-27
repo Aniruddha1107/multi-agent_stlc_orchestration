@@ -8,43 +8,16 @@ from typing import Any, Dict, List, Optional
 
 import streamlit as st
 
+from frontend.theme import STATUS_COLORS, render_status_badge as _theme_status_badge
+
 
 # ---------------------------------------------------------------------------
 # Status badges
 # ---------------------------------------------------------------------------
 
-STATUS_COLORS = {
-    "draft": "#6c757d",          # gray
-    "validating": "#17a2b8",     # info teal
-    "needs_human_review": "#ffc107",  # warning yellow
-    "approved": "#28a745",       # success green
-    "rejected": "#dc3545",       # danger red
-    "blocked": "#6f42c1",        # purple
-    "stale": "#fd7e14",          # orange
-}
-
-
 def status_badge(status: Optional[str]) -> None:
     """Render a colored pill badge for an artifact review state."""
-    status = status or "draft"
-    color = STATUS_COLORS.get(status, "#6c757d")
-    label = status.replace("_", " ").title()
-    st.markdown(
-        f"""
-        <span style="
-            display:inline-block;
-            padding: 2px 10px;
-            border-radius: 12px;
-            background: {color};
-            color: #fff;
-            font-size: 0.8rem;
-            font-weight: 600;
-            letter-spacing: 0.3px;
-            text-transform: uppercase;
-        ">{label}</span>
-        """,
-        unsafe_allow_html=True,
-    )
+    _theme_status_badge(status)
 
 
 # ---------------------------------------------------------------------------
@@ -113,11 +86,45 @@ def render_diff(diff_text: str) -> None:
 # ---------------------------------------------------------------------------
 
 def render_artifact_content(data: Any) -> None:
-    """Render artifact JSON content in a readable, copyable block."""
-    st.code(
-        json.dumps(data, indent=2, ensure_ascii=False),
-        language="json",
-    )
+    """Render artifact content in a readable, copyable block.
+
+    Source-code artifacts (script_content containing Python) are rendered
+    with Python syntax highlighting. Structured data (dicts/lists) is shown
+    as indented JSON. Plain-text content is shown without the JSON quotes.
+    """
+    if isinstance(data, dict):
+        # Detect source-code artifacts
+        script_content = data.get("script_content")
+        if isinstance(script_content, str) and script_content.strip():
+            st.code(script_content, language="python")
+            # Show traceability / metadata if present
+            if data.get("script_path"):
+                st.caption(f"Script path: {data['script_path']}")
+            if data.get("checksum"):
+                st.caption(f"Checksum: {data['checksum']}")
+            return
+        # Detect report content (markdown/html)
+        content = data.get("content")
+        fmt = str(data.get("format", "")).lower()
+        if isinstance(content, str) and content.strip() and fmt in ("markdown", "md"):
+            st.markdown(content)
+            return
+        if isinstance(content, str) and content.strip() and fmt in ("html",):
+            st.components.v1.html(content, height=400, scrolling=True)
+            return
+        st.code(json.dumps(data, indent=2, ensure_ascii=False), language="json")
+        return
+
+    if isinstance(data, list):
+        st.code(json.dumps(data, indent=2, ensure_ascii=False), language="json")
+        return
+
+    text = "" if data is None else str(data)
+    if not text:
+        st.info("This item has no content to display yet.")
+        return
+
+    st.code(text, language="text")
 
 
 # ---------------------------------------------------------------------------

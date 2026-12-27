@@ -26,11 +26,13 @@ def setup_logging(name: str = "agentify") -> logging.Logger:
     # Console handler
     console_handler = logging.StreamHandler(sys.stdout)
     console_handler.setFormatter(formatter)
+    console_handler.addFilter(RunIdFilter())
     logger.addHandler(console_handler)
 
     # File handler
     file_handler = logging.FileHandler(log_dir / "agentify.log", encoding="utf-8")
     file_handler.setFormatter(formatter)
+    file_handler.addFilter(RunIdFilter())
     logger.addHandler(file_handler)
 
     return logger

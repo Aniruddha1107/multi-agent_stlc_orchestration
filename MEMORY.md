@@ -1,0 +1,1 @@
+- [Autonomous Automation Self-Correction](autonomous-automation-self-correction.md) — multi-agent self-correction loop for automation scripts
