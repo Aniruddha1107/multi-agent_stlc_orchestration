@@ -88,7 +88,7 @@ def persist_agent_artifact(
             import re
             stripped = content.strip()
             # These are known stub patterns - reject them
-            if re.match(r"^print\('hi'\)|^print\\(\"hi\"\\))", stripped):
+            if re.match(r"^print\(['\"]hi['\"]\)", stripped):
                 logger.warning("Rejected minimal placeholder script stub artifact from agent %s", agent_name)
                 return None
 

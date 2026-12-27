@@ -168,7 +168,15 @@ def test_agent_generated_id_preserved():
         output = {
             "status": "success",
             "agent": "automation_agent",
-            "output": {"script_id": "SCRIPT-123", "content": "print('hi')", "project_key": "JIRA"},
+            "output": {
+                "script_id": "SCRIPT-123",
+                "script_content": "from selenium import webdriver\n"
+                "driver = webdriver.Chrome()\n"
+                "driver.get('https://example.com/login')\n"
+                "assert 'Login' in driver.title\n"
+                "driver.quit()",
+                "project_key": "JIRA",
+            },
         }
         artifact_id = persist_agent_artifact("automation", output, db=db)
         assert artifact_id is not None
